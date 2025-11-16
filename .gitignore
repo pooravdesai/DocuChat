@@ -1,0 +1,53 @@
+# Operating System Files
+.DS_Store
+Thumbs.db
+ehthumbs.db
+.localized
+.Spotlight-V100
+.Trashes
+
+# IDE/Editor Files
+.vscode/
+.idea/
+*.iml
+*.iws
+*.swp
+*.swo
+*.bak
+*~
+.#*
+.project
+.classpath
+.settings/
+
+# Build Artifacts
+build/
+dist/
+target/
+*.class
+*.jar
+*.war
+*.ear
+*.pyc
+*.pyo
+__pycache__/
+node_modules/
+npm-debug.log
+yarn-debug.log
+yarn-error.log
+vendor/ # For PHP Composer dependencies
+composer.lock # For PHP Composer
+
+# Logs and Data
+*.log
+*.tmp
+*.temp
+temp/
+log/
+logs/
+
+# Environment Variables
+.env
+.flaskenv
+venv/
+env/

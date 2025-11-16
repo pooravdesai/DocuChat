@@ -1,0 +1,5 @@
+fastapi
+click
+httpx
+pydantic
+rich

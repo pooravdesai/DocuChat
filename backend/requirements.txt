@@ -1,0 +1,9 @@
+FastAPI
+uvicorn
+pydantic
+python-multipart
+requests
+numpy
+pandas
+langchain
+faiss-cpu

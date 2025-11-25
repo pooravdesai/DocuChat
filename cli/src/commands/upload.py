@@ -1,8 +1,7 @@
 import os
-from cli.services.api_client import APIClient
+from cli.src.services.api_client import APIClient
 
-API_BASE_URL = "http://localhost:8000"  # Replace with your actual backend URL
-api_client = APIClient(base_url=API_BASE_URL)
+api_client = APIClient()
 
 def run_upload_command(args):
     file_path = args.file_path

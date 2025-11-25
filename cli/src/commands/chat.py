@@ -1,4 +1,6 @@
-from cli.src.services.api_client import send_chat_message
+from cli.src.services.api_client import APIClient
+
+api_client = APIClient()
 
 def run_chat_command(args):
     if args.interactive:
@@ -7,11 +9,11 @@ def run_chat_command(args):
             message = input("You: ")
             if message.lower() == 'exit':
                 break
-            response = send_chat_message(message)
+            response = api_client.send_chat_message(message)
             print("DocuChat:", response)
     elif args.message:
         message = " ".join(args.message)
-        response = send_chat_message(message)
+        response = api_client.send_chat_message(message)
         print("DocuChat:", response)
     else:
         print("Please provide a message or use --interactive for a chat session.")

@@ -1,9 +1,10 @@
 from typing import Any, Dict, List
 import requests
+from cli.src.config.config import cliSettings
 
 class APIClient:
-    def __init__(self, base_url: str):
-        self.base_url = base_url
+    def __init__(self):
+        self.base_url = cliSettings.API_BASE_URL
 
     def send_chat_message(self, message: str) -> Dict[str, Any]:
         url = f"{self.base_url}/api/chat"

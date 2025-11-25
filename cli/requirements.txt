@@ -2,4 +2,5 @@ fastapi
 click
 httpx
 pydantic
+pydantic-settings
 rich

@@ -1,6 +1,7 @@
 FastAPI
 uvicorn
 pydantic
+pydantic-settings
 python-multipart
 requests
 numpy

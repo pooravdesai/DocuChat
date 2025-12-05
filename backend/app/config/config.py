@@ -14,8 +14,15 @@ class BackendSettings(BaseSettings):
     
     # Qdrant settings
     QDRANT_URL: str = "http://localhost:6333"
+    QDRANT_API_KEY: str | None = None
     QDRANT_COLLECTION_NAME: str = "docuchat"
+    QDRANT_VECTOR_SIZE: int = 1536
     
+    # MongoDB settings
+    MONGO_DB_URL: str = "mongodb://localhost:27017"
+    MONGO_DB_NAME: str = "docuchat"
+    MONGO_DOCUMENTS_COLLECTION: str = "documents"
+
     # OpenAI settings
     OPENAI_API_KEY: str
     

@@ -8,3 +8,7 @@ numpy
 pandas
 langchain
 faiss-cpu
+pymongo
+bson
+qdrant-client
+openai

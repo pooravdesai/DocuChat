@@ -25,9 +25,16 @@ class BackendSettings(BaseSettings):
 
     # OpenAI settings
     OPENAI_API_KEY: str
+    OPENAI_EMBEDDING_MODEL: str = "text-embedding-3-small"
     
-    # This tells Pydantic to load variables from a .env file
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
+    # File storage settings
+    FILE_STORAGE_PATH: str = "backend/storage/documents"
+    MAX_FILE_SIZE_MB: int = 50
+    ALLOWED_FILE_TYPES: list[str] = ["application/pdf", "text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"]
+    
+    # Document processing settings
+    CHUNK_SIZE: int = 1000
+    CHUNK_OVERLAP: int = 200
 
 # Create a single, reusable instance of the settings
 backendSettings = BackendSettings()

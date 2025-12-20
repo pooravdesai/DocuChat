@@ -1,8 +1,11 @@
 import re
+import logging
 from typing import List
 import fitz  # PyMuPDF
 from langchain.embeddings.base import Embeddings
 from app.config.config import backend_settings
+
+logger = logging.getLogger(__name__)
 
 
 class TextProcessor:
@@ -24,10 +27,13 @@ class TextProcessor:
         text = ""
         try:
             with fitz.open(file_path) as pdf:
+                logger.debug(f"Opened PDF file: {file_path} with {len(pdf)} pages")
                 for page_num in range(len(pdf)):
                     page = pdf[page_num]
                     text += page.get_text()
+            logger.info(f"Successfully extracted text from {file_path}: {len(text)} characters")
         except Exception as e:
+            logger.error(f"Failed to extract text from PDF {file_path}: {str(e)}", exc_info=True)
             raise ValueError(f"Failed to extract text from PDF: {str(e)}")
         
         return text.strip()
@@ -58,6 +64,7 @@ class TextProcessor:
         text = re.sub(r'\s+', ' ', text).strip()
 
         if len(text) <= chunk_size:
+            logger.debug(f"Text length ({len(text)}) <= chunk_size ({chunk_size}), returning single chunk")
             return [text] if text else []
 
         chunks = []
@@ -73,6 +80,7 @@ class TextProcessor:
             # Move start position, accounting for overlap
             start = end - overlap if end < len(text) else len(text)
 
+        logger.info(f"Text chunked into {len(chunks)} chunks (size={chunk_size}, overlap={overlap})")
         return chunks
 
     @staticmethod
@@ -91,10 +99,14 @@ class TextProcessor:
             List[List[float]]: List of embedding vectors.
         """
         if not texts:
+            logger.debug("No texts provided for embedding generation")
             return []
 
         try:
+            logger.info(f"Generating embeddings for {len(texts)} texts")
             embeddings = await embedding_provider.aembed_documents(texts)
+            logger.info(f"Successfully generated {len(embeddings)} embeddings")
             return embeddings
         except Exception as e:
+            logger.error(f"Failed to generate embeddings: {str(e)}", exc_info=True)
             raise ValueError(f"Failed to generate embeddings: {str(e)}")

@@ -1,8 +1,14 @@
 from fastapi import FastAPI
+import logging
 from app.api import router as api_router
 from app.config.config import backend_settings
+from app.logging.config import configure_logging
 from app.core.rag_engine import RAGEngine
 from app.database.connection import get_database_factory
+
+# Configure logging at module load time
+configure_logging(backend_settings.LOG_LEVEL)
+logger = logging.getLogger(__name__)
 
 def create_app() -> FastAPI:
     """
@@ -22,8 +28,11 @@ def create_app() -> FastAPI:
         Startup event handler.
         Initializes database connections and core services.
         """
+        logger.info(f"Starting {backend_settings.PROJECT_NAME} v{backend_settings.PROJECT_VERSION}")
         db_factory.connect_to_databases()
+        logger.info("Database connections established")
         app.state.rag_engine = RAGEngine()
+        logger.info("Application startup complete")
 
     @app.on_event("shutdown")
     def shutdown_event():
@@ -31,7 +40,9 @@ def create_app() -> FastAPI:
         Shutdown event handler.
         Closes database connections and cleans up resources.
         """
+        logger.info("Shutting down application")
         db_factory.close_database_connections()
+        logger.info("Application shutdown complete")
 
     app.include_router(api_router, prefix="/api")
 

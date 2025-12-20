@@ -12,6 +12,9 @@ class BackendSettings(BaseSettings):
     # Backend settings
     API_BASE_URL: str
     
+    # Logging settings
+    LOG_LEVEL: str = "INFO"
+    
     # Qdrant settings
     QDRANT_URL: str
     QDRANT_API_KEY: str | None = None

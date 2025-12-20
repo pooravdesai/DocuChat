@@ -1,4 +1,5 @@
 from fastapi import UploadFile
+import logging
 from typing import Optional, List
 from uuid import uuid4
 from app.repositories.metadata_repository import AbstractMetadataRepository, DocumentMetadata
@@ -6,6 +7,8 @@ from app.repositories.vector_repository import AbstractVectorRepository
 from app.core.file_storage import AbstractFileStorage
 from app.core.file_validator import FileValidator
 from app.workers.tasks import vectorize_document_task
+
+logger = logging.getLogger(__name__)
 
 
 class DocumentService:
@@ -62,18 +65,24 @@ class DocumentService:
         Raises:
             ValueError: If validation fails.
         """
+        logger.info(f"Document upload started: {file.filename}")
+        
         # Step 1: Validate file
         is_valid, error_msg = await FileValidator.validate(file)
         if not is_valid:
+            logger.error(f"File validation failed for {file.filename}: {error_msg}")
             raise ValueError(error_msg)
+        logger.debug(f"File validation passed for {file.filename}")
 
         # Step 2: Generate document ID and prepare file path
         document_id = str(uuid4())
         file_path = f"{document_id}/{file.filename}"
+        logger.debug(f"Generated document_id: {document_id}")
 
         # Step 3: Read and save file
         file_content = await file.read()
         full_file_path = await self.file_storage.save(file_content, file_path)
+        logger.info(f"File saved: {full_file_path} ({len(file_content)} bytes)")
 
         # Step 4: Create metadata record with status "CREATED"
         metadata = await self.metadata_repo.create(
@@ -82,13 +91,15 @@ class DocumentService:
             file_size=len(file_content),
             user_id=user_id
         )
+        logger.info(f"Metadata created for document {document_id}")
 
         # Step 5: Queue vectorization task to Celery
-        vectorize_document_task.delay(
+        task = vectorize_document_task.delay(
             document_id=document_id,
             file_path=full_file_path,
             user_id=user_id
         )
+        logger.info(f"Vectorization task queued for document {document_id} (task_id: {task.id})")
 
         return metadata
 

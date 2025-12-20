@@ -1,4 +1,4 @@
-from fastapi import APIRouter, UploadFile, File, HTTPException, Depends, BackgroundTasks
+from fastapi import APIRouter, UploadFile, File, HTTPException, Depends
 from typing import List
 from app.core.document_service import DocumentService
 from app.dependencies import get_document_service
@@ -10,7 +10,6 @@ router = APIRouter()
 @router.post("/upload", response_model=DocumentMetadata)
 async def upload_document(
     file: UploadFile = File(...),
-    background_tasks: BackgroundTasks = BackgroundTasks(),
     document_service: DocumentService = Depends(get_document_service)
 ):
     """
@@ -18,10 +17,10 @@ async def upload_document(
     
     The document is validated, stored, and queued for vectorization.
     Returns immediately with document metadata and status "created".
-    Vectorization happens asynchronously in the background.
+    Vectorization happens asynchronously in Celery workers.
     """
     try:
-        metadata = await document_service.upload_document(file, background_tasks)
+        metadata = await document_service.upload_document(file)
         return metadata
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

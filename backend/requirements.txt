@@ -12,3 +12,5 @@ pymongo
 bson
 qdrant-client
 openai
+celery[redis]
+redis

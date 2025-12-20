@@ -2,39 +2,61 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class BackendSettings(BaseSettings):
     """
-    Represents the application settings.
+    Represents the application settings loaded from environment variables and .env file.
     """
     
     # Project metadata
-    PROJECT_NAME: str = "DocuChat API"
-    PROJECT_VERSION: str = "0.1.0"
+    PROJECT_NAME: str
+    PROJECT_VERSION: str
 
     # Backend settings
-    API_BASE_URL: str = "http://localhost:8000"
+    API_BASE_URL: str
     
     # Qdrant settings
-    QDRANT_URL: str = "http://localhost:6333"
+    QDRANT_URL: str
     QDRANT_API_KEY: str | None = None
-    QDRANT_COLLECTION_NAME: str = "docuchat"
-    QDRANT_VECTOR_SIZE: int = 1536
+    QDRANT_COLLECTION_NAME: str
+    QDRANT_VECTOR_SIZE: int
     
     # MongoDB settings
-    MONGO_DB_URL: str = "mongodb://localhost:27017"
-    MONGO_DB_NAME: str = "docuchat"
-    MONGO_DOCUMENTS_COLLECTION: str = "documents"
+    MONGO_DB_URL: str
+    MONGO_DB_NAME: str
+    MONGO_DOCUMENTS_COLLECTION: str
 
     # OpenAI settings
     OPENAI_API_KEY: str
-    OPENAI_EMBEDDING_MODEL: str = "text-embedding-3-small"
+    OPENAI_EMBEDDING_MODEL: str
+    
+    # Embedding provider settings
+    EMBEDDING_PROVIDER: str = "ollama"  # "openai", "ollama", "gemini", "cohere", etc.
+    OLLAMA_BASE_URL: str = "http://localhost:11434"
+    OLLAMA_MODEL: str = "nomic-embed-text"
+    GEMINI_API_KEY: str | None = None
+    COHERE_API_KEY: str | None = None
     
     # File storage settings
-    FILE_STORAGE_PATH: str = "backend/storage/documents"
-    MAX_FILE_SIZE_MB: int = 50
-    ALLOWED_FILE_TYPES: list[str] = ["application/pdf", "text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"]
+    FILE_STORAGE_PATH: str
+    MAX_FILE_SIZE_MB: int
+    ALLOWED_FILE_TYPES: str  # Comma-separated string from .env
     
     # Document processing settings
-    CHUNK_SIZE: int = 1000
-    CHUNK_OVERLAP: int = 200
+    CHUNK_SIZE: int
+    CHUNK_OVERLAP: int
+    
+    # Celery settings
+    CELERY_BROKER_URL: str
+    CELERY_RESULT_BACKEND: str
+    CELERY_TASK_SERIALIZER: str
+    CELERY_RESULT_SERIALIZER: str
+    CELERY_ACCEPT_CONTENT: str  # Comma-separated string from .env
+    CELERY_TASK_TIME_LIMIT: int
+    CELERY_TASK_SOFT_TIME_LIMIT: int
+    
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 
 # Create a single, reusable instance of the settings
-backendSettings = BackendSettings()
+backend_settings = BackendSettings()
+
+def get_settings() -> BackendSettings:
+    """Get the current settings instance."""
+    return backend_settings

@@ -6,7 +6,7 @@ from app.repositories.qdrant_vector_repository import QdrantVectorRepository
 from app.core.file_storage import LocalFileStorage
 from app.core.document_service import DocumentService
 from app.config.config import backend_settings
-from openai import OpenAI
+from app.workers.celery_app import celery_app
 
 
 async def get_metadata_repository() -> AbstractMetadataRepository:
@@ -34,18 +34,10 @@ def get_file_storage() -> LocalFileStorage:
     return LocalFileStorage(backend_settings.FILE_STORAGE_PATH)
 
 
-def get_openai_client() -> OpenAI:
-    """
-    FastAPI dependency that provides an OpenAI client instance.
-    """
-    return OpenAI(api_key=backend_settings.OPENAI_API_KEY)
-
-
 async def get_document_service(
     metadata_repo: AbstractMetadataRepository = None,
     vector_repo: AbstractVectorRepository = None,
-    file_storage: LocalFileStorage = None,
-    openai_client: OpenAI = None
+    file_storage: LocalFileStorage = None
 ) -> DocumentService:
     """
     FastAPI dependency that provides a document service instance.
@@ -56,7 +48,6 @@ async def get_document_service(
         vector_repo = await get_vector_repository()
     if file_storage is None:
         file_storage = get_file_storage()
-    if openai_client is None:
-        openai_client = get_openai_client()
     
-    return DocumentService(metadata_repo, vector_repo, file_storage, openai_client)
+    return DocumentService(metadata_repo, vector_repo, file_storage, celery_app)
+

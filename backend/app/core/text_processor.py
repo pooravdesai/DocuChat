@@ -1,6 +1,7 @@
 import re
 from typing import List
 import fitz  # PyMuPDF
+from langchain.embeddings.base import Embeddings
 from app.config.config import backend_settings
 
 
@@ -77,14 +78,14 @@ class TextProcessor:
     @staticmethod
     async def get_embeddings(
         texts: List[str],
-        openai_client
+        embedding_provider: Embeddings
     ) -> List[List[float]]:
         """
-        Generate embeddings for a list of texts using OpenAI API.
+        Generate embeddings for a list of texts using LangChain provider.
 
         Args:
             texts (List[str]): List of texts to embed.
-            openai_client: OpenAI client instance.
+            embedding_provider (Embeddings): LangChain embeddings provider instance.
 
         Returns:
             List[List[float]]: List of embedding vectors.
@@ -93,13 +94,7 @@ class TextProcessor:
             return []
 
         try:
-            response = openai_client.embeddings.create(
-                input=texts,
-                model=backend_settings.OPENAI_EMBEDDING_MODEL
-            )
-            
-            # Extract embeddings from response
-            embeddings = [item.embedding for item in response.data]
+            embeddings = await embedding_provider.aembed_documents(texts)
             return embeddings
         except Exception as e:
             raise ValueError(f"Failed to generate embeddings: {str(e)}")

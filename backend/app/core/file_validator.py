@@ -19,8 +19,9 @@ class FileValidator:
         Returns:
             Tuple[bool, str]: (is_valid, error_message)
         """
-        if file.content_type not in backend_settings.ALLOWED_FILE_TYPES:
-            return False, f"File type '{file.content_type}' is not allowed. Allowed types: {backend_settings.ALLOWED_FILE_TYPES}"
+        allowed_types = [t.strip() for t in backend_settings.ALLOWED_FILE_TYPES.split(",")]
+        if file.content_type not in allowed_types:
+            return False, f"File type '{file.content_type}' is not allowed. Allowed types: {allowed_types}"
         return True, ""
 
     @staticmethod

@@ -1,8 +1,9 @@
 import re
 import logging
-from typing import List
+from typing import List, Optional, Dict, Any
 import fitz  # PyMuPDF
 from langchain.embeddings.base import Embeddings
+from langchain.schema import Document
 from app.config.config import backend_settings
 
 logger = logging.getLogger(__name__)
@@ -110,3 +111,70 @@ class TextProcessor:
         except Exception as e:
             logger.error(f"Failed to generate embeddings: {str(e)}", exc_info=True)
             raise ValueError(f"Failed to generate embeddings: {str(e)}")
+
+    @staticmethod
+    def chunks_to_langchain_documents(
+        chunks: List[str],
+        document_id: str,
+        filename: str,
+        user_id: Optional[str] = None,
+        additional_metadata: Optional[Dict[str, Any]] = None
+    ) -> List[Document]:
+        """
+        Convert text chunks to LangChain Document objects with metadata.
+        
+        This enables seamless integration with LangChain's retrieval and 
+        RAG chains while maintaining all document context.
+
+        Args:
+            chunks (List[str]): List of text chunks.
+            document_id (str): Unique identifier of the parent document.
+            filename (str): Original filename of the document.
+            user_id (Optional[str]): ID of the document owner.
+            additional_metadata (Optional[Dict[str, Any]]): Extra metadata to include.
+
+        Returns:
+            List[Document]: LangChain Document objects with metadata.
+        """
+        if not chunks:
+            logger.debug("No chunks provided for document conversion")
+            return []
+        
+        documents = []
+        base_metadata = {
+            "document_id": document_id,
+            "filename": filename,
+            "user_id": user_id,
+            "source": filename  # LangChain convention
+        }
+        
+        # Merge additional metadata if provided
+        if additional_metadata:
+            base_metadata.update(additional_metadata)
+        
+        try:
+            for chunk_index, chunk_text in enumerate(chunks):
+                # Create chunk-specific metadata
+                chunk_metadata = base_metadata.copy()
+                chunk_metadata["chunk_index"] = chunk_index
+                chunk_metadata["chunk_id"] = f"{document_id}:chunk:{chunk_index}"
+                
+                # Create LangChain Document
+                doc = Document(
+                    page_content=chunk_text,
+                    metadata=chunk_metadata
+                )
+                documents.append(doc)
+            
+            logger.info(
+                f"Converted {len(chunks)} chunks to {len(documents)} LangChain Documents "
+                f"for document {document_id}"
+            )
+            return documents
+        except Exception as e:
+            logger.error(
+                f"Failed to convert chunks to Documents for {document_id}: {str(e)}",
+                exc_info=True
+            )
+            raise ValueError(f"Failed to convert chunks to Documents: {str(e)}")
+

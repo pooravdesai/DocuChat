@@ -58,17 +58,51 @@ async def perform_vectorization(
                 raise ValueError("No chunks could be created from the extracted text")
             logger.info(f"[{document_id}] Text chunked into {len(chunks)} chunks")
 
-            # Generate embeddings
+            # Get document metadata for LangChain Documents and chunk tracking
+            metadata = await ctx.metadata_repo.get_by_id(document_id)
+            if not metadata:
+                raise ValueError(f"Could not find metadata for document {document_id}")
+            
+            # Convert chunks to LangChain Documents with metadata
+            # This includes deterministic chunk_id: document_id:chunk:index
+            langchain_docs = TextProcessor.chunks_to_langchain_documents(
+                chunks=chunks,
+                document_id=document_id,
+                filename=metadata.filename,
+                user_id=user_id,
+                additional_metadata={
+                    "file_size": metadata.file_size,
+                    "status": DocumentStatus.PROCESSING
+                }
+            )
+            logger.info(f"[{document_id}] Converted {len(chunks)} chunks to LangChain Documents")
+
+            # Generate embeddings using the embedding provider
             embeddings = await TextProcessor.get_embeddings(chunks, ctx.embedding_provider)
             logger.info(f"[{document_id}] Generated {len(embeddings)} embeddings")
 
-            # Store vectors in Qdrant
+            # Extract chunk IDs for persistence
+            chunk_ids = [doc.metadata.get("chunk_id") for doc in langchain_docs]
+            
+            # Extract chunk metadata for Qdrant payload enrichment
+            chunk_metadata = [
+                {
+                    "chunk_id": doc.metadata.get("chunk_id"),
+                    "filename": doc.metadata.get("filename"),
+                    "user_id": doc.metadata.get("user_id")
+                }
+                for doc in langchain_docs
+            ]
+
+            # Store vectors in Qdrant with chunk IDs and metadata
             await ctx.vector_repo.upsert(
                 document_id=document_id,
                 chunks=chunks,
-                vectors=embeddings
+                vectors=embeddings,
+                chunk_ids=chunk_ids,
+                chunk_metadata=chunk_metadata
             )
-            logger.info(f"[{document_id}] Vectors stored in Qdrant")
+            logger.info(f"[{document_id}] Vectors stored in Qdrant with chunk IDs")
 
             # Update metadata with status "PROCESSED"
             await ctx.metadata_repo.update_status(document_id, DocumentStatus.PROCESSED)

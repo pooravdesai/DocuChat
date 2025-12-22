@@ -55,6 +55,18 @@ class BackendSettings(BaseSettings):
     CELERY_TASK_TIME_LIMIT: int
     CELERY_TASK_SOFT_TIME_LIMIT: int
     
+    # LLM provider settings
+    LLM_PROVIDER: str = "openai"  # "openai", "ollama", "gemini", etc.
+    OLLAMA_LLM_URL: str = "http://localhost:11434"
+    OLLAMA_LLM_MODEL: str = "llama2"
+    GEMINI_LLM_API_KEY: str | None = None
+    COHERE_LLM_API_KEY: str | None = None
+    
+    # Conversation settings
+    CONVERSATION_MAX_MESSAGES: int = 50  # Max messages per conversation
+    CONVERSATION_RETENTION_DAYS: int = 30  # How long to keep conversations
+    MONGO_CONVERSATIONS_COLLECTION: str = "conversations"
+    
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 
 # Create a single, reusable instance of the settings

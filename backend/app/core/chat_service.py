@@ -54,18 +54,18 @@ class ChatService:
         self,
         query: str,
         embedding_provider,
+        user_id: str,
         top_k: int = 5,
-        user_id: Optional[str] = None,
         document_ids: Optional[List[str]] = None
     ) -> List[SearchResult]:
         """
-        Perform semantic search with metadata enrichment.
+        Perform semantic search with database-level filtering.
 
         Args:
             query (str): Search query text.
             embedding_provider: LangChain embeddings provider for query embedding.
+            user_id (str): User ID for filtering results (required).
             top_k (int): Number of results to return.
-            user_id (Optional[str]): Filter results to user's documents.
             document_ids (Optional[List[str]]): Filter to specific documents.
 
         Returns:
@@ -78,19 +78,20 @@ class ChatService:
             query_embedding = await embedding_provider.aembed_query(query)
             logger.debug(f"Generated query embedding (dimension: {len(query_embedding)})")
 
-            # Search vector store
+            # Build Qdrant filters for user-level isolation
+            filters = self._build_search_filters(user_id, document_ids)
+            logger.debug(f"Built Qdrant filters for user {user_id}")
+
+            # Search vector store with database-level filtering
             raw_results = await self.vector_repo.search(
                 query_vector=query_embedding,
-                top_k=top_k
+                top_k=top_k,
+                filters=filters
             )
-            logger.info(f"Vector search returned {len(raw_results)} results")
+            logger.info(f"Vector search returned {len(raw_results)} results (database-filtered)")
 
-            # Enrich results with metadata and filter
-            enriched_results = await self._enrich_results(
-                raw_results,
-                user_id=user_id,
-                document_ids=document_ids
-            )
+            # Enrich results with metadata
+            enriched_results = await self._enrich_results(raw_results)
 
             logger.info(
                 f"Enriched results: {len(enriched_results)} documents "
@@ -106,8 +107,8 @@ class ChatService:
         self,
         query: str,
         embedding_provider,
+        user_id: str,
         top_k: int = 5,
-        user_id: Optional[str] = None,
         document_ids: Optional[List[str]] = None,
         rag_prompt_template: Optional[str] = None
     ) -> RAGResponse:
@@ -117,8 +118,8 @@ class ChatService:
         Args:
             query (str): User query.
             embedding_provider: LangChain embeddings provider.
+            user_id (str): User ID for filtering documents (required).
             top_k (int): Number of retrieved documents.
-            user_id (Optional[str]): User filter.
             document_ids (Optional[List[str]]): Document filter.
             rag_prompt_template (Optional[str]): Custom RAG prompt template.
 
@@ -126,14 +127,14 @@ class ChatService:
             RAGResponse: Generated answer with sources.
         """
         try:
-            logger.info(f"RAG Query: '{query}'")
+            logger.info(f"RAG Query: '{query}', User: {user_id}")
 
             # Step 1: Search for relevant documents
             sources = await self.search(
                 query=query,
                 embedding_provider=embedding_provider,
-                top_k=top_k,
                 user_id=user_id,
+                top_k=top_k,
                 document_ids=document_ids
             )
 
@@ -167,20 +168,19 @@ class ChatService:
 
     async def _enrich_results(
         self,
-        results: List[SearchResult],
-        user_id: Optional[str] = None,
-        document_ids: Optional[List[str]] = None
+        results: List[SearchResult]
     ) -> List[SearchResult]:
         """
         Enrich search results with MongoDB metadata.
+        
+        Note: User-level filtering is performed at database level in the vector store.
+        This method only enriches results and filters by document status.
 
         Args:
-            results (List[SearchResult]): Raw search results.
-            user_id (Optional[str]): Filter by user.
-            document_ids (Optional[List[str]]): Filter by document IDs.
+            results (List[SearchResult]): Raw search results from vector store.
 
         Returns:
-            List[SearchResult]: Enriched and filtered results.
+            List[SearchResult]: Enriched results.
         """
         enriched = []
 
@@ -192,27 +192,11 @@ class ChatService:
                     logger.debug(f"Metadata not found for document {result.document_id}")
                     continue
 
-                # Filter by user if specified
-                if user_id and metadata.user_id != user_id:
-                    logger.debug(
-                        f"Skipping document {result.document_id}: "
-                        f"user {metadata.user_id} != {user_id}"
-                    )
-                    continue
-
                 # Filter by status (only processed documents)
                 if metadata.status != DocumentStatus.PROCESSED:
                     logger.debug(
                         f"Skipping document {result.document_id}: "
                         f"status={metadata.status}"
-                    )
-                    continue
-
-                # Filter by specific documents if specified
-                if document_ids and result.document_id not in document_ids:
-                    logger.debug(
-                        f"Skipping document {result.document_id}: "
-                        f"not in specified document_ids"
                     )
                     continue
 
@@ -291,6 +275,63 @@ class ChatService:
         except Exception as e:
             logger.error(f"Failed to generate answer: {str(e)}", exc_info=True)
             raise
+
+    def _build_search_filters(
+        self,
+        user_id: str,
+        document_ids: Optional[List[str]] = None
+    ) -> Optional[dict]:
+        """
+        Build Qdrant filter conditions for user-level data isolation.
+        
+        Filters are applied at the vector store level for maximum efficiency and security.
+
+        Args:
+            user_id (str): The user ID to filter by (required).
+            document_ids (Optional[List[str]]): Optional specific document IDs to filter to.
+
+        Returns:
+            Optional[dict]: Qdrant filter condition or None if no filters needed.
+        """
+        from qdrant_client.models import Filter, FieldCondition, MatchValue, HasIdCondition
+        
+        conditions = []
+        
+        # Always filter by user_id for security
+        conditions.append(
+            FieldCondition(
+                key="user_id",
+                match=MatchValue(value=user_id)
+            )
+        )
+        logger.debug(f"Added user_id filter: {user_id}")
+        
+        # Optionally filter by specific documents
+        if document_ids:
+            document_conditions = [
+                FieldCondition(
+                    key="document_id",
+                    match=MatchValue(value=doc_id)
+                )
+                for doc_id in document_ids
+            ]
+            
+            # Create OR condition for multiple documents
+            from qdrant_client.models import Filter as QdrantFilter
+            if len(document_conditions) == 1:
+                conditions.append(document_conditions[0])
+            else:
+                # Multiple documents: use should (OR logic)
+                conditions.append(
+                    QdrantFilter(should=document_conditions)
+                )
+            logger.debug(f"Added document_ids filter: {document_ids}")
+        
+        # Combine all conditions with AND logic (must satisfy all)
+        if len(conditions) == 1:
+            return Filter(must=[conditions[0]])
+        else:
+            return Filter(must=conditions)
 
     @staticmethod
     def _get_default_rag_prompt() -> str:

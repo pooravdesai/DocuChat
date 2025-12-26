@@ -42,7 +42,7 @@ class DocumentService:
     async def upload_document(
         self,
         file: UploadFile,
-        user_id: Optional[str] = None
+        user_id: str
     ) -> DocumentMetadata:
         """
         Upload a document and initiate asynchronous vectorization.
@@ -51,13 +51,13 @@ class DocumentService:
         1. Validates the file
         2. Generates a unique document ID
         3. Stores the file
-        4. Creates metadata record with status "CREATED"
+        4. Creates metadata record with status "CREATED" associated with user
         5. Queues vectorization task to Celery
         6. Returns metadata immediately
 
         Args:
             file (UploadFile): The uploaded file.
-            user_id (Optional[str]): The ID of the user uploading the document.
+            user_id (str): The ID of the user uploading the document (required).
 
         Returns:
             DocumentMetadata: The created metadata record.
@@ -65,7 +65,7 @@ class DocumentService:
         Raises:
             ValueError: If validation fails.
         """
-        logger.info(f"Document upload started: {file.filename}")
+        logger.info(f"Document upload started: {file.filename}, User: {user_id}")
         
         # Step 1: Validate file
         is_valid, error_msg = await FileValidator.validate(file)
@@ -103,50 +103,66 @@ class DocumentService:
 
         return metadata
 
-    async def get_all_documents(self, user_id: Optional[str] = None) -> List[DocumentMetadata]:
+    async def get_all_documents(self, user_id: str) -> List[DocumentMetadata]:
         """
-        Retrieve all documents, optionally filtered by user.
+        Retrieve all documents for a user.
+        
+        Enforces user-level filtering at repository layer.
 
         Args:
-            user_id (Optional[str]): If provided, returns only documents for this user.
+            user_id (str): The user ID (required).
 
         Returns:
-            List[DocumentMetadata]: List of document metadata records.
+            List[DocumentMetadata]: List of document metadata records for this user.
         """
-        # For now, returns all documents. In a real implementation, you'd filter by user_id
-        documents = await self.metadata_repo.list_all()
-        
-        # Filter by user_id if provided
-        if user_id:
-            documents = [doc for doc in documents if doc.user_id == user_id]
-        
+        # Query documents with user_id filter at repository level
+        documents = await self.metadata_repo.list_by_user(user_id)
         return documents
 
-    async def get_document(self, document_id: str) -> Optional[DocumentMetadata]:
+    async def get_document(self, document_id: str, user_id: str) -> Optional[DocumentMetadata]:
         """
         Retrieve a specific document by ID.
+        
+        Enforces ownership check - user can only access their own documents.
 
         Args:
             document_id (str): The unique identifier of the document.
+            user_id (str): The user ID (required).
 
         Returns:
-            Optional[DocumentMetadata]: The document metadata, or None if not found.
+            Optional[DocumentMetadata]: The document metadata, or None if not found or unauthorized.
         """
-        return await self.metadata_repo.get_by_id(document_id)
+        document = await self.metadata_repo.get_by_id(document_id)
+        
+        # Verify ownership
+        if document and document.user_id != user_id:
+            logger.warning(f"Unauthorized access to document {document_id} by user {user_id}")
+            return None
+        
+        return document
 
-    async def delete_document(self, document_id: str) -> bool:
+    async def delete_document(self, document_id: str, user_id: str) -> bool:
         """
         Delete a document and its associated vectors and file.
+        
+        Enforces ownership check - user can only delete their own documents.
 
         Args:
             document_id (str): The unique identifier of the document.
+            user_id (str): The user ID (required).
 
         Returns:
             bool: True if deletion was successful, False otherwise.
         """
-        # Get the document to find the file path
+        # Get the document to verify ownership and find the file path
         metadata = await self.metadata_repo.get_by_id(document_id)
         if not metadata:
+            logger.warning(f"Document not found: {document_id}")
+            return False
+
+        # Verify ownership
+        if metadata.user_id != user_id:
+            logger.warning(f"Unauthorized deletion attempt for document {document_id} by user {user_id}")
             return False
 
         try:
@@ -161,6 +177,8 @@ class DocumentService:
             # Delete metadata from MongoDB
             await self.metadata_repo.delete(document_id)
             
+            logger.info(f"Document {document_id} deleted successfully by user {user_id}")
             return True
-        except Exception:
+        except Exception as e:
+            logger.error(f"Failed to delete document {document_id}: {str(e)}", exc_info=True)
             return False

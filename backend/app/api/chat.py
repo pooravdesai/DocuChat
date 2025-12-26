@@ -17,25 +17,28 @@ from app.models.schemas import (
 from app.repositories.conversation_repository import ConversationRepository
 from backend.app.core.chat_service import ChatService
 from app.core.embedding_provider import get_embedding_provider
-from app.dependencies import get_chat_service, get_conversation_repository
+from app.dependencies import get_chat_service, get_conversation_repository, get_user_id
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/chat", tags=["chat"])
+router = APIRouter()
 
 
 @router.post("/search", response_model=List[SearchResult])
 async def search_documents(
     query: SearchQuery,
+    user_id: str = Depends(get_user_id),
     chat_service: ChatService = Depends(get_chat_service)
 ) -> List[SearchResult]:
     """
     Semantic search without LLM response generation.
     
     Returns relevant document chunks ranked by similarity.
+    Only searches documents owned by the user.
 
     Args:
         query (SearchQuery): Search parameters including query text and filters.
+        user_id (str): Injected user ID (authenticated or anonymous).
         chat_service (ChatService): Injected chat service.
 
     Returns:
@@ -45,14 +48,14 @@ async def search_documents(
         HTTPException: If search fails.
     """
     try:
-        logger.info(f"Search request: '{query.query}' (top_k={query.top_k})")
+        logger.info(f"Search request: '{query.query}' (top_k={query.top_k}), User: {user_id}")
 
         embedding_provider = get_embedding_provider()
         results = await chat_service.search(
             query=query.query,
             embedding_provider=embedding_provider,
+            user_id=user_id,
             top_k=query.top_k,
-            user_id=query.user_id,
             document_ids=query.document_ids
         )
 
@@ -70,6 +73,7 @@ async def search_documents(
 @router.post("/query", response_model=RAGResponse)
 async def query_with_rag(
     query: RAGQuery,
+    user_id: str = Depends(get_user_id),
     chat_service: ChatService = Depends(get_chat_service),
     conversation_repo: ConversationRepository = Depends(get_conversation_repository)
 ) -> RAGResponse:
@@ -77,9 +81,11 @@ async def query_with_rag(
     RAG query with LLM response generation.
     
     Retrieves relevant documents and uses LLM to generate an answer.
+    Only retrieves documents owned by the user.
 
     Args:
         query (RAGQuery): Query parameters including conversation context.
+        user_id (str): Injected user ID (authenticated or anonymous).
         chat_service (ChatService): Injected chat service.
         conversation_repo (ConversationRepository): Injected conversation repository.
 
@@ -87,10 +93,10 @@ async def query_with_rag(
         RAGResponse: Generated answer with source documents.
 
     Raises:
-        HTTPException: If query fails or conversation not found.
+        HTTPException: If query fails or conversation not found/unauthorized.
     """
     try:
-        logger.info(f"RAG query: '{query.query}'")
+        logger.info(f"RAG query: '{query.query}', User: {user_id}")
 
         embedding_provider = get_embedding_provider()
 
@@ -98,8 +104,8 @@ async def query_with_rag(
         rag_response = await chat_service.query_with_rag(
             query=query.query,
             embedding_provider=embedding_provider,
+            user_id=user_id,
             top_k=query.top_k,
-            user_id=query.user_id,
             document_ids=query.document_ids
         )
 
@@ -109,6 +115,7 @@ async def query_with_rag(
                 # Add user message
                 await conversation_repo.add_message(
                     conversation_id=query.conversation_id,
+                    user_id=user_id,
                     role="user",
                     content=query.query
                 )
@@ -126,6 +133,7 @@ async def query_with_rag(
 
                 await conversation_repo.add_message(
                     conversation_id=query.conversation_id,
+                    user_id=user_id,
                     role="assistant",
                     content=rag_response.answer,
                     sources=source_dicts
@@ -135,7 +143,7 @@ async def query_with_rag(
                 logger.info(f"Added messages to conversation {query.conversation_id}")
 
             except ValueError as e:
-                logger.warning(f"Conversation not found: {str(e)}")
+                logger.warning(f"Conversation not found or unauthorized: {str(e)}")
                 # Still return RAG response even if conversation append fails
 
         logger.info(f"RAG query completed: {len(rag_response.sources)} sources")
@@ -154,25 +162,25 @@ async def query_with_rag(
 
 @router.post("/conversations", response_model=ConversationMetadata)
 async def create_conversation(
-    user_id: str,
     document_ids: List[str] = Query(...),
     title: Optional[str] = None,
+    user_id: str = Depends(get_user_id),
     conversation_repo: ConversationRepository = Depends(get_conversation_repository)
 ) -> ConversationMetadata:
     """
     Create a new conversation.
 
     Args:
-        user_id (str): User ID starting the conversation.
-        document_ids (List[str]): Document IDs to query.
+        document_ids (List[str]): Document IDs to query (must belong to user).
         title (Optional[str]): Optional conversation title.
+        user_id (str): Injected user ID (authenticated or anonymous).
         conversation_repo (ConversationRepository): Injected repo.
 
     Returns:
         ConversationMetadata: Created conversation metadata.
 
     Raises:
-        HTTPException: If creation fails.
+        HTTPException: If creation fails or unauthorized.
     """
     try:
         logger.info(f"Creating conversation for user {user_id}")
@@ -194,20 +202,24 @@ async def create_conversation(
 @router.get("/conversations/{conversation_id}", response_model=ConversationMetadata)
 async def get_conversation(
     conversation_id: str,
+    user_id: str = Depends(get_user_id),
     conversation_repo: ConversationRepository = Depends(get_conversation_repository)
 ) -> ConversationMetadata:
     """
     Retrieve a conversation by ID.
+    
+    Only allows access to conversations owned by the user.
 
     Args:
         conversation_id (str): Conversation ID.
+        user_id (str): Injected user ID (authenticated or anonymous).
         conversation_repo (ConversationRepository): Injected repo.
 
     Returns:
         ConversationMetadata: Conversation metadata.
 
     Raises:
-        HTTPException: If conversation not found.
+        HTTPException: If conversation not found or unauthorized.
     """
     try:
         conversation = await conversation_repo.get_by_id(conversation_id)
@@ -215,6 +227,11 @@ async def get_conversation(
         if not conversation:
             logger.warning(f"Conversation not found: {conversation_id}")
             raise HTTPException(status_code=404, detail="Conversation not found")
+
+        # Verify user ownership
+        if conversation.user_id != user_id:
+            logger.warning(f"Unauthorized access to conversation {conversation_id} by user {user_id}")
+            raise HTTPException(status_code=403, detail="Unauthorized")
 
         logger.info(f"Retrieved conversation {conversation_id}")
         return conversation
@@ -228,14 +245,14 @@ async def get_conversation(
 
 @router.get("/conversations", response_model=List[ConversationMetadata])
 async def list_conversations(
-    user_id: str,
+    user_id: str = Depends(get_user_id),
     conversation_repo: ConversationRepository = Depends(get_conversation_repository)
 ) -> List[ConversationMetadata]:
     """
-    List conversations for a user.
+    List conversations for the authenticated/anonymous user.
 
     Args:
-        user_id (str): User ID.
+        user_id (str): Injected user ID (authenticated or anonymous).
         conversation_repo (ConversationRepository): Injected repo.
 
     Returns:
@@ -260,23 +277,33 @@ async def list_conversations(
 @router.delete("/conversations/{conversation_id}")
 async def delete_conversation(
     conversation_id: str,
+    user_id: str = Depends(get_user_id),
     conversation_repo: ConversationRepository = Depends(get_conversation_repository)
 ):
     """
     Delete a conversation.
+    
+    Only allows deletion of conversations owned by the user.
 
     Args:
         conversation_id (str): Conversation ID.
+        user_id (str): Injected user ID (authenticated or anonymous).
         conversation_repo (ConversationRepository): Injected repo.
 
     Returns:
         dict: Deletion status.
 
     Raises:
-        HTTPException: If deletion fails.
+        HTTPException: If deletion fails or unauthorized.
     """
     try:
-        logger.info(f"Deleting conversation {conversation_id}")
+        logger.info(f"Deleting conversation {conversation_id} for user {user_id}")
+
+        # Get conversation to verify ownership
+        conversation = await conversation_repo.get_by_id(conversation_id)
+        if conversation and conversation.user_id != user_id:
+            logger.warning(f"Unauthorized deletion attempt for conversation {conversation_id}")
+            raise HTTPException(status_code=403, detail="Unauthorized")
 
         deleted = await conversation_repo.delete(conversation_id)
 
@@ -298,24 +325,34 @@ async def delete_conversation(
 async def update_conversation_title(
     conversation_id: str,
     title: str,
+    user_id: str = Depends(get_user_id),
     conversation_repo: ConversationRepository = Depends(get_conversation_repository)
 ) -> ConversationMetadata:
     """
     Update conversation title.
+    
+    Only allows updates to conversations owned by the user.
 
     Args:
         conversation_id (str): Conversation ID.
         title (str): New title.
+        user_id (str): Injected user ID (authenticated or anonymous).
         conversation_repo (ConversationRepository): Injected repo.
 
     Returns:
         ConversationMetadata: Updated conversation.
 
     Raises:
-        HTTPException: If update fails.
+        HTTPException: If update fails or unauthorized.
     """
     try:
-        logger.info(f"Updating title for conversation {conversation_id}")
+        logger.info(f"Updating title for conversation {conversation_id} by user {user_id}")
+
+        # Get conversation to verify ownership
+        conversation = await conversation_repo.get_by_id(conversation_id)
+        if conversation and conversation.user_id != user_id:
+            logger.warning(f"Unauthorized update attempt for conversation {conversation_id}")
+            raise HTTPException(status_code=403, detail="Unauthorized")
 
         conversation = await conversation_repo.update_title(
             conversation_id=conversation_id,

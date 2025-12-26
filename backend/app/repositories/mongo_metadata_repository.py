@@ -62,6 +62,19 @@ class MongoMetadataRepository(AbstractMetadataRepository):
         documents = list(self.collection.find({}))
         return [DocumentMetadata(**doc) for doc in documents]
 
+    async def list_by_user(self, user_id: str) -> List[DocumentMetadata]:
+        """
+        Lists all document metadata records for a specific user from MongoDB.
+        
+        Args:
+            user_id (str): The user ID to filter by.
+        
+        Returns:
+            List[DocumentMetadata]: Documents belonging to the user.
+        """
+        documents = list(self.collection.find({"user_id": user_id}))
+        return [DocumentMetadata(**doc) for doc in documents]
+
     async def update_status(self, document_id: str, status: str) -> Optional[DocumentMetadata]:
         """
         Updates the status of a document in MongoDB.

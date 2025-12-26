@@ -65,8 +65,8 @@ class SearchQuery(BaseModel):
     """
     query: str
     top_k: int = 5
-    user_id: Optional[str] = None
     document_ids: Optional[List[str]] = None  # Filter to specific documents
+    # Note: user_id is injected via dependency, not from request
 
 
 class RAGQuery(BaseModel):
@@ -75,6 +75,6 @@ class RAGQuery(BaseModel):
     """
     query: str
     conversation_id: Optional[str] = None  # Continue existing conversation
-    user_id: Optional[str] = None
     document_ids: Optional[List[str]] = None
     top_k: int = 5
+    # Note: user_id is injected via dependency, not from request

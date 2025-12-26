@@ -57,6 +57,19 @@ class AbstractMetadataRepository(ABC):
         pass
 
     @abstractmethod
+    async def list_by_user(self, user_id: str) -> List[DocumentMetadata]:
+        """
+        Lists all document metadata records for a specific user.
+
+        Args:
+            user_id (str): The user ID to filter by.
+
+        Returns:
+            List[DocumentMetadata]: A list of documents for this user.
+        """
+        pass
+
+    @abstractmethod
     async def update_status(self, document_id: str, status: str) -> Optional[DocumentMetadata]:
         """
         Updates the status of a document.

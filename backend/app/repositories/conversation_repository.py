@@ -131,15 +131,19 @@ class ConversationRepository:
     async def add_message(
         self,
         conversation_id: str,
+        user_id: str,
         role: str,
         content: str,
         sources: Optional[List[dict]] = None
     ) -> ConversationMetadata:
         """
         Add a message to a conversation.
+        
+        Verifies that the user owns the conversation before adding message.
 
         Args:
             conversation_id (str): The conversation ID.
+            user_id (str): The user ID (for authorization check).
             role (str): Message role ("user" or "assistant").
             content (str): Message content.
             sources (Optional[List[dict]]): Source documents (for assistant messages).
@@ -148,7 +152,7 @@ class ConversationRepository:
             ConversationMetadata: Updated conversation.
 
         Raises:
-            ValueError: If conversation not found.
+            ValueError: If conversation not found or user unauthorized.
         """
         if role not in ["user", "assistant"]:
             raise ValueError(f"Invalid role: {role}. Must be 'user' or 'assistant'")
@@ -161,9 +165,12 @@ class ConversationRepository:
         }
 
         try:
-            # Append message and update timestamp
+            # Append message and update timestamp (check ownership via user_id)
             result = await self.collection.find_one_and_update(
-                {"_id": conversation_id},
+                {
+                    "_id": conversation_id,
+                    "user_id": user_id  # Ensure user owns this conversation
+                },
                 {
                     "$push": {
                         "messages": {
@@ -178,7 +185,7 @@ class ConversationRepository:
             )
 
             if not result:
-                raise ValueError(f"Conversation {conversation_id} not found")
+                raise ValueError(f"Conversation {conversation_id} not found or unauthorized")
 
             logger.debug(
                 f"Added {role} message to conversation {conversation_id} "

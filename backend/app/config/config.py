@@ -11,6 +11,7 @@ class BackendSettings(BaseSettings):
 
     # Backend settings
     API_BASE_URL: str
+    CORS_ORIGINS: list[str] = ["http://localhost:3000", "http://localhost:8000"]  # Frontend origins allowed to access API
     
     # Logging settings
     LOG_LEVEL: str = "INFO"

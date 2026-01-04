@@ -1,10 +1,12 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 import logging
 from app.api import router as api_router
 from app.config.config import backend_settings
 from app.logging.config import configure_logging
 from app.core.rag_engine import RAGEngine
 from app.database.connection import get_database_factory
+from app.auth.middleware import AuthMiddleware
 
 # Configure logging at module load time
 configure_logging(backend_settings.LOG_LEVEL)
@@ -18,6 +20,18 @@ def create_app() -> FastAPI:
         title=backend_settings.PROJECT_NAME, 
         version=backend_settings.PROJECT_VERSION
     )
+
+    # Configure CORS
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=backend_settings.CORS_ORIGINS,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    
+    # Add authentication middleware for optional token extraction logging
+    app.add_middleware(AuthMiddleware)
 
     # Get the database factory instance
     db_factory = get_database_factory()
@@ -44,6 +58,7 @@ def create_app() -> FastAPI:
         db_factory.close_database_connections()
         logger.info("Application shutdown complete")
 
+    # Register all API routes
     app.include_router(api_router, prefix="/api")
 
     @app.get("/", tags=["Health Check"])

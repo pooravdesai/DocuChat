@@ -45,9 +45,19 @@ class UserMetadataRepository:
         """
         try:
             # Index for finding expired anonymous users
-            await self.collection.create_index("last_activity_at")
             await self.collection.create_index("is_anonymous")
-            await self.collection.create_index("session_expires_at")
+            await self.collection.create_index("last_activity_at")
+            
+            # Sparse indexes for OAuth lookups (only on authenticated users)
+            await self.collection.create_index("email", sparse=True)
+            await self.collection.create_index("provider_id", sparse=True)
+            
+            # Compound index for cleanup query
+            await self.collection.create_index([
+                ("is_anonymous", 1),
+                ("last_activity_at", 1)
+            ])
+            
             logger.debug(f"Indexes ensured on {self.collection_name}")
         except errors.OperationFailure as e:
             logger.warning(f"Index creation failed: {str(e)}")
@@ -56,15 +66,24 @@ class UserMetadataRepository:
         self,
         user_id: str,
         is_anonymous: bool,
-        session_expires_at: Optional[datetime] = None
+        email: Optional[str] = None,
+        name: Optional[str] = None,
+        picture: Optional[str] = None,
+        provider: Optional[str] = None,
+        provider_id: Optional[str] = None
     ) -> dict:
         """
         Create a new user metadata record.
+        Supports both authenticated (OAuth) and anonymous users.
 
         Args:
             user_id (str): Unique user identifier.
             is_anonymous (bool): Whether this is an anonymous user.
-            session_expires_at (Optional[datetime]): Expiration time for anonymous sessions.
+            email (Optional[str]): User email (authenticated only).
+            name (Optional[str]): User name (authenticated only).
+            picture (Optional[str]): Profile picture URL (authenticated only).
+            provider (Optional[str]): OAuth provider name (authenticated only).
+            provider_id (Optional[str]): OAuth provider unique ID (authenticated only).
 
         Returns:
             dict: Created user metadata document.
@@ -79,8 +98,19 @@ class UserMetadataRepository:
                 "is_anonymous": is_anonymous,
                 "created_at": now,
                 "last_activity_at": now,
-                "session_expires_at": session_expires_at,
             }
+
+            # Add OAuth fields for authenticated users only
+            if not is_anonymous:
+                user_doc.update({
+                    "email": email,
+                    "name": name,
+                    "picture": picture,
+                    "provider": provider,
+                    "provider_id": provider_id,
+                    "last_login_at": now,
+                    "login_count": 1,
+                })
 
             result = await self.collection.insert_one(user_doc)
             logger.info(f"Created user metadata: {user_id} (anonymous={is_anonymous})")
@@ -88,6 +118,9 @@ class UserMetadataRepository:
 
         except errors.DuplicateKeyError:
             logger.warning(f"User already exists: {user_id}")
+            # For authenticated users, update login info
+            if not is_anonymous:
+                return await self.update_last_login(user_id)
             return await self.get_user(user_id)
         except Exception as e:
             logger.error(f"Failed to create user metadata: {str(e)}", exc_info=True)
@@ -134,6 +167,77 @@ class UserMetadataRepository:
             return result
         except Exception as e:
             logger.error(f"Failed to update activity for {user_id}: {str(e)}", exc_info=True)
+            raise
+
+    async def update_last_login(self, user_id: str) -> Optional[dict]:
+        """
+        Update last login timestamp and increment login count.
+        Called when authenticated user logs in.
+
+        Args:
+            user_id (str): User identifier.
+
+        Returns:
+            Optional[dict]: Updated user metadata document or None if not found.
+        """
+        try:
+            result = await self.collection.find_one_and_update(
+                {"user_id": user_id},
+                {
+                    "$set": {"last_login_at": datetime.utcnow()},
+                    "$inc": {"login_count": 1}
+                },
+                return_document=True
+            )
+            if result:
+                logger.info(f"Updated login for user {user_id}")
+            return result
+        except Exception as e:
+            logger.error(f"Failed to update login for {user_id}: {str(e)}", exc_info=True)
+            raise
+
+    async def get_by_email(self, email: str) -> Optional[dict]:
+        """
+        Get authenticated user by email.
+        Used during OAuth callback to check if user already exists.
+
+        Args:
+            email (str): User email address.
+
+        Returns:
+            Optional[dict]: User metadata or None if not found.
+        """
+        try:
+            user = await self.collection.find_one({
+                "email": email,
+                "is_anonymous": False
+            })
+            return user
+        except Exception as e:
+            logger.error(f"Failed to get user by email {email}: {str(e)}", exc_info=True)
+            raise
+
+    async def get_by_provider_id(self, provider: str, provider_id: str) -> Optional[dict]:
+        """
+        Get authenticated user by OAuth provider and provider ID.
+        Used during OAuth callback to check if user already exists.
+
+        Args:
+            provider (str): OAuth provider name (e.g., "google").
+            provider_id (str): Unique ID from provider (e.g., Google "sub").
+
+        Returns:
+            Optional[dict]: User metadata or None if not found.
+        """
+        try:
+            user = await self.collection.find_one({
+                "provider": provider,
+                "provider_id": provider_id,
+                "is_anonymous": False
+            })
+            return user
+        except Exception as e:
+            logger.error(f"Failed to get user by provider: {str(e)}", exc_info=True)
             raise
 
     async def get_expired_anonymous_users(

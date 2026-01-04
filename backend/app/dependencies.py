@@ -1,4 +1,4 @@
-from fastapi import Request
+from fastapi import Request, Depends
 from app.database.connection import get_database_factory
 from app.repositories.metadata_repository import AbstractMetadataRepository
 from app.repositories.vector_repository import AbstractVectorRepository
@@ -10,7 +10,7 @@ from app.core.file_storage import LocalFileStorage
 from app.core.document_service import DocumentService
 from app.core.embedding_provider import get_embedding_provider
 from app.core.llm_provider import get_llm_provider
-from app.core.session_manager import get_or_create_session_context
+from app.auth.dependencies import get_user_or_anonymous
 from backend.app.core.chat_service import ChatService
 from app.config.config import backend_settings
 from app.workers.celery_app import celery_app
@@ -26,21 +26,17 @@ async def get_user_metadata_repository() -> UserMetadataRepository:
 
 
 async def get_user_id(
-    request: Request,
+    user_id: str = Depends(get_user_or_anonymous),
     user_metadata_repo: UserMetadataRepository = None
 ) -> str:
     """
-    FastAPI dependency that extracts or creates a user_id for the request.
+    FastAPI dependency that provides user_id for endpoints.
     
-    Handles both authenticated and anonymous users:
-    - Authenticated users: Extracted from X-User-ID header
-    - Anonymous users: Extract session token or generate new one
-    
-    Creates or updates user metadata record in database.
-    Refreshes last_activity_at timestamp on every request.
+    Uses the auth system to extract authenticated users (JWT) or anonymous users (session token).
+    Ensures user metadata record exists and updates last activity.
     
     Args:
-        request (Request): FastAPI request object.
+        user_id (str): Injected from get_user_or_anonymous (auth dependency).
         user_metadata_repo (UserMetadataRepository): Injected repository.
     
     Returns:
@@ -49,19 +45,15 @@ async def get_user_id(
     if user_metadata_repo is None:
         user_metadata_repo = await get_user_metadata_repository()
     
-    # Extract or create session context
-    user_id, is_anonymous, session_expires_at = get_or_create_session_context(request)
+    # Determine if user is anonymous (session token format)
+    is_anonymous = user_id.startswith("anon_")
     
     # Get or create user metadata record
     existing_user = await user_metadata_repo.get_user(user_id)
     
     if not existing_user:
         # Create new user metadata
-        await user_metadata_repo.create_user(
-            user_id=user_id,
-            is_anonymous=is_anonymous,
-            session_expires_at=session_expires_at
-        )
+        await user_metadata_repo.create_user(user_id=user_id, is_anonymous=is_anonymous)
     else:
         # Update last activity for existing user
         await user_metadata_repo.update_last_activity(user_id)

@@ -72,9 +72,36 @@ class SearchQuery(BaseModel):
 class RAGQuery(BaseModel):
     """
     Request model for RAG query with LLM response.
+    
+    Supports optional conversation history for context-aware queries.
+    If conversation_id is provided but conversation_history is empty,
+    backend will fetch recent messages from database.
     """
     query: str
     conversation_id: Optional[str] = None  # Continue existing conversation
     document_ids: Optional[List[str]] = None
     top_k: int = 5
+    conversation_history: Optional[List[RAGMessage]] = []  # Context for LLM
     # Note: user_id is injected via dependency, not from request
+
+
+class StreamingChunk(BaseModel):
+    """
+    Represents a chunk in streaming response.
+    Used for SSE (Server-Sent Events) streaming format.
+    """
+    type: str  # "content" | "sources" | "error" | "done"
+    content: Optional[str] = None  # For content chunks
+    sources: Optional[List[SearchResult]] = None  # For final sources
+    error: Optional[str] = None  # For error chunks
+
+
+class StreamingRAGResponse(BaseModel):
+    """
+    Complete RAG response from streaming endpoint.
+    Contains all chunks received during stream.
+    Used by frontend to reconstruct full response.
+    """
+    answer: str  # Complete assembled answer
+    sources: List[SearchResult]
+    conversation_id: Optional[str] = None

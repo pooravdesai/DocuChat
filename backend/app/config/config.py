@@ -67,6 +67,7 @@ class BackendSettings(BaseSettings):
     CONVERSATION_MAX_MESSAGES: int = 50  # Max messages per conversation
     CONVERSATION_RETENTION_DAYS: int = 30  # How long to keep conversations
     MONGO_CONVERSATIONS_COLLECTION: str = "conversations"
+    RAG_CONTEXT_MESSAGES: int = 10  # Number of past messages to include in RAG context
     
     # User metadata settings
     MONGO_USER_METADATA_COLLECTION: str = "user_metadata"

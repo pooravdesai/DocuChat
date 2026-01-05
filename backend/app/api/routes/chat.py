@@ -1,16 +1,20 @@
 """
 Chat/RAG API Endpoints
 Provides HTTP endpoints for semantic search, RAG queries, and conversation management.
+Supports both JSON responses and streaming (SSE) for Vercel AI SDK integration.
 """
 
 import logging
-from typing import List, Optional
+import json
+from typing import List, Optional, AsyncGenerator
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from app.models.schemas import (
     SearchQuery,
     SearchResult,
     RAGQuery,
     RAGResponse,
+    StreamingRAGResponse,
     ConversationMetadata,
     RAGMessage
 )
@@ -18,6 +22,7 @@ from app.repositories.conversation_repository import ConversationRepository
 from backend.app.core.chat_service import ChatService
 from app.core.embedding_provider import get_embedding_provider
 from app.dependencies import get_chat_service, get_conversation_repository, get_user_id
+from app.config.config import backend_settings as backendSettings
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +83,10 @@ async def query_with_rag(
     conversation_repo: ConversationRepository = Depends(get_conversation_repository)
 ) -> RAGResponse:
     """
-    RAG query with LLM response generation.
+    RAG query with LLM response generation (JSON response).
+    
+    DEPRECATED: Use /query/stream for Vercel AI SDK compatibility.
+    This endpoint returns the complete response as JSON.
     
     Retrieves relevant documents and uses LLM to generate an answer.
     Only retrieves documents owned by the user.
@@ -155,6 +163,149 @@ async def query_with_rag(
     except Exception as e:
         logger.error(f"RAG query failed: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail="Query failed")
+
+
+@router.post("/query/stream")
+async def query_with_rag_stream(
+    query: RAGQuery,
+    user_id: str = Depends(get_user_id),
+    chat_service: ChatService = Depends(get_chat_service),
+    conversation_repo: ConversationRepository = Depends(get_conversation_repository)
+):
+    """
+    RAG query with streaming response (Vercel AI SDK compatible).
+    
+    Streams LLM response token-by-token using Server-Sent Events (SSE).
+    Compatible with Vercel AI SDK's useChat hook.
+    
+    Returns SSE stream with format:
+    data: <token>\n\n
+    ...more tokens...
+    data: [DONE]\n\n
+    data: {"type": "sources", "sources": [...]}\n\n
+    
+    If conversation_history in request is empty but conversation_id provided,
+    automatically fetches last N messages from database for context.
+
+    Args:
+        query (RAGQuery): Query parameters including conversation context.
+        user_id (str): Injected user ID (authenticated or anonymous).
+        chat_service (ChatService): Injected chat service.
+        conversation_repo (ConversationRepository): Injected conversation repository.
+
+    Returns:
+        StreamingResponse: SSE stream of tokens and metadata.
+
+    Raises:
+        HTTPException: If query fails.
+    """
+    async def stream_generator() -> AsyncGenerator[str, None]:
+        try:
+            logger.info(f"RAG streaming query: '{query.query}', User: {user_id}")
+            
+            # Fetch conversation history if needed
+            conversation_history = query.conversation_history or []
+            if query.conversation_id and not conversation_history:
+                try:
+                    conversation = await conversation_repo.get_by_id(query.conversation_id)
+                    if conversation:
+                        # Verify ownership
+                        if conversation.user_id != user_id:
+                            raise ValueError("Unauthorized")
+                        # Fetch last N messages for context
+                        messages = conversation.messages[-backendSettings.rag_context_messages:] if hasattr(conversation, 'messages') else []
+                        conversation_history = messages
+                        logger.info(f"Fetched {len(messages)} messages from conversation {query.conversation_id}")
+                except Exception as e:
+                    logger.warning(f"Could not fetch conversation history: {str(e)}")
+                    # Continue without history
+            
+            embedding_provider = get_embedding_provider()
+            
+            # Stream the response from chat service
+            collected_answer = ""
+            rag_sources = []
+            
+            async for token in chat_service.query_with_rag_stream(
+                query=query.query,
+                embedding_provider=embedding_provider,
+                user_id=user_id,
+                top_k=query.top_k,
+                document_ids=query.document_ids,
+                conversation_history=conversation_history
+            ):
+                # Token is either a string chunk or a dict with sources
+                if isinstance(token, dict) and token.get("type") == "sources":
+                    rag_sources = token.get("sources", [])
+                    # Yield sources as final event
+                    sources_json = json.dumps({
+                        "type": "sources",
+                        "sources": [s.dict() if hasattr(s, 'dict') else s for s in rag_sources]
+                    })
+                    yield f"data: {sources_json}\n\n"
+                else:
+                    # Regular token - yield it
+                    collected_answer += token
+                    yield f"data: {token}\n\n"
+            
+            # Yield done marker
+            yield "data: [DONE]\n\n"
+            
+            # Save to conversation if conversation_id provided
+            if query.conversation_id:
+                try:
+                    # Add user message
+                    await conversation_repo.add_message(
+                        conversation_id=query.conversation_id,
+                        user_id=user_id,
+                        role="user",
+                        content=query.query
+                    )
+                    
+                    # Add assistant response with sources
+                    source_dicts = [
+                        {
+                            "document_id": s.document_id if hasattr(s, 'document_id') else s['document_id'],
+                            "chunk_text": s.chunk_text if hasattr(s, 'chunk_text') else s['chunk_text'],
+                            "similarity_score": s.similarity_score if hasattr(s, 'similarity_score') else s['similarity_score'],
+                            "filename": s.filename if hasattr(s, 'filename') else s.get('filename')
+                        }
+                        for s in rag_sources
+                    ]
+                    
+                    await conversation_repo.add_message(
+                        conversation_id=query.conversation_id,
+                        user_id=user_id,
+                        role="assistant",
+                        content=collected_answer,
+                        sources=source_dicts
+                    )
+                    logger.info(f"Added messages to conversation {query.conversation_id}")
+                    
+                except Exception as e:
+                    logger.warning(f"Could not save to conversation: {str(e)}")
+                    # Continue - streaming already happened
+            
+            logger.info(f"RAG streaming query completed: {len(rag_sources)} sources")
+            
+        except ValueError as e:
+            logger.warning(f"Streaming query validation error: {str(e)}")
+            error_json = json.dumps({"type": "error", "error": str(e)})
+            yield f"data: {error_json}\n\n"
+        except Exception as e:
+            logger.error(f"RAG streaming query failed: {str(e)}", exc_info=True)
+            error_json = json.dumps({"type": "error", "error": "Query failed"})
+            yield f"data: {error_json}\n\n"
+    
+    return StreamingResponse(
+        stream_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"
+        }
+    )
 
 
 # ==================== Conversation Management Endpoints ====================
